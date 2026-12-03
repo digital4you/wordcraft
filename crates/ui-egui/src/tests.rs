@@ -391,6 +391,34 @@ fn find_shortcut_focuses_find_what() {
     assert!(fields["find"].as_str().unwrap_or_default().ends_with("abc"), "typing went into Find what: {fields:?}");
 }
 
+/// #1610: opening a hyperlink must direct typing and paste into its address.
+#[test]
+fn hyperlink_shortcut_focuses_address_and_preserves_document() {
+    let mut a = app();
+    a.run("text.insert", json!({"text": "Keep this text"})).unwrap();
+    a.run("select.text", json!({"text": "Keep this text"})).unwrap();
+    let mut h = harness(a);
+    h.run_steps(2);
+
+    for (event, expected) in [
+        (egui::Event::Paste("https://example.com".into()), "https://example.com"),
+        (egui::Event::Text("https://example.org".into()), "https://example.org"),
+    ] {
+        press(&mut h, egui::Key::K, egui::Modifiers::COMMAND);
+        assert!(h.state().dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("link")), "Link dialog open");
+        h.event(event);
+        h.run_steps(2);
+        let address = h.get_by_label("Address:").value().unwrap_or_default();
+        assert_eq!(address, expected, "input replaces the initial address");
+        let display = h.get_by_label("Text to display:").value().unwrap_or_default();
+        assert_eq!(display, "Keep this text");
+        assert_eq!(body_text(h.state()), "Keep this text");
+        press(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(h.state().dialog_host.open_dialogs().is_empty(), "Cancel closes the dialog");
+        assert_eq!(h.state().session.selected_text(), "Keep this text", "Cancel preserves selection");
+    }
+}
+
 /// The key of the dialog a command opened, read off its reply.
 fn pending_of(reply: &Value) -> Option<&str> {
     reply.get("pending").and_then(Value::as_str)
@@ -2080,6 +2108,57 @@ fn title_and_account_buttons_work() {
     assert!(h.query_by_label("User name:").is_some());
 }
 
+/// A pointer drag on a pane's resize edge leaves no keyboard focus behind, so Ctrl and
+/// F-key shortcuts run right after it, docked or floating (#1756).
+#[test]
+fn shortcuts_run_after_a_pane_resize() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{By, Queryable};
+    type H = egui_kittest::Harness<'static, WordApp>;
+    fn key(h: &mut H, key: egui::Key, modifiers: egui::Modifiers) {
+        h.key_press_modifiers(modifiers, key);
+        h.step();
+    }
+    fn drag(h: &mut H, from: egui::Pos2, by: egui::Vec2) {
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.event(egui::Event::PointerMoved(from));
+        h.event(button(from, true));
+        h.step();
+        h.event(egui::Event::PointerMoved(from + by));
+        h.step();
+        h.event(button(from + by, false));
+        h.step();
+    }
+    let find_open = |h: &H| h.state().dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("find"));
+    let styles_pane =
+        |h: &H| h.query_all(By::new().role(Role::Group).label("Styles")).map(|n| n.rect()).find(|r| r.height() > 300.0).expect("Styles pane frame");
+
+    let mut a = app();
+    a.run("view.stylesPane", json!({"value": true})).unwrap();
+    let mut h = harness(a);
+    h.step();
+
+    let pane = styles_pane(&h);
+    // On the pane's inner edge: drag left by 40 px to widen it.
+    drag(&mut h, egui::pos2(pane.left() + 1.0, pane.center().y), egui::vec2(-40.0, 0.0));
+    let width = h.state().ui.styles_pane_width.unwrap_or_default();
+    assert!((width - 290.0).abs() <= 2.0, "the drag widened the docked pane: {width}");
+    key(&mut h, egui::Key::H, egui::Modifiers::COMMAND);
+    assert!(find_open(&h), "Ctrl+H runs after the docked drag");
+    key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.state().dialog_host.open_dialogs().is_empty(), "Escape closes Replace");
+
+    h.state_mut().run("view.stylesPaneDock", json!({"dock": "float"})).unwrap();
+    h.step();
+    let float_pane = styles_pane(&h);
+    let before = h.state().ui.styles_pane_float;
+    // Drag the bottom-right corner.
+    drag(&mut h, float_pane.max - egui::vec2(2.0, 2.0), egui::vec2(30.0, 30.0));
+    assert_ne!(h.state().ui.styles_pane_float, before, "the drag resized the floating pane");
+    key(&mut h, egui::Key::H, egui::Modifiers::COMMAND);
+    assert!(find_open(&h), "Ctrl+H runs after the floating pane's resize");
+}
+
 /// #3172: the Paste button is named "Paste": its tooltip adds the key as the platform writes it,
 /// so its name no longer carries macOS's "⌘V", which screen readers read on Windows as "Paste (⌘V)".
 #[test]
@@ -2158,11 +2237,8 @@ fn the_default_app_button_shows_only_with_the_hosts_hook() {
         let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|_| a);
         h.run_steps(4);
         assert!(h.query_by_label("Show the community button in the title bar").is_some(), "hook {hook}: the Options page rendered");
-        // The row carries the label too (macOS shows it, with Finder's steps instead of a button): ask for the button.
-        let button = h.query_all_by_role_and_label(egui::accesskit::Role::Button, LABEL).next().is_some();
-        assert_eq!(button, hook, "hook {hook}: the button");
+        assert_eq!(h.query_all_by_label_contains(LABEL).count(), hook as usize, "hook {hook}: one caption on the button");
         if hook {
-            // The button itself, not the row that carries its label.
             h.get_by_role_and_label(egui::accesskit::Role::Button, LABEL).click();
             h.run_steps(2);
             assert_eq!(calls.get(), 1, "the button ran the hook");
@@ -2305,10 +2381,16 @@ fn clicks_on_ribbon_and_status_bar_chrome_keep_typing_in_the_document() {
     type_after_click(&mut h, "empty ribbon space", " blank");
 
     // The status bar's view buttons.
-    h.get_by_role_and_label(Role::Button, "Web Layout").click();
+    // The View ribbon has buttons of the same names; the status bar's are the toggles.
+    fn status_view_button<'h, S>(h: &'h egui_kittest::Harness<'_, S>, name: &'h str) -> egui_kittest::Node<'h> {
+        h.query_all(egui_kittest::kittest::By::new().role(Role::Button).label(name))
+            .find(|n| egui_kittest::kittest::NodeT::accesskit_node(n).toggled().is_some())
+            .expect("the status bar view toggle")
+    }
+    status_view_button(&h, "Web Layout").click();
     type_after_click(&mut h, "Web Layout", " web");
     assert_eq!(h.state().session.view.mode, wordcraft_layout::ViewMode::Web);
-    h.get_by_role_and_label(Role::Button, "Print Layout").click();
+    status_view_button(&h, "Print Layout").click();
     type_after_click(&mut h, "Print Layout", " print");
     assert_eq!(h.state().session.view.mode, wordcraft_layout::ViewMode::Print);
 
@@ -2564,6 +2646,26 @@ fn host_save_as_a_copy_format_is_not_save_as() {
     let calls: Vec<(String, bool)> = got.borrow().iter().map(|(n, s, _)| (n.clone(), *s)).collect();
     assert_eq!(calls, [("report.pdf".to_string(), false), ("report.md".to_string(), false)]);
     assert_eq!(a.session.path.as_deref(), Some(std::path::Path::new("report.docx")));
+}
+
+/// A copy named like the opened file can't go to the host page, whose Save would overwrite the
+/// opened file with it (#6131 review). The bridge strips any directory from `path`, so a path
+/// whose file name matches the opened document is refused too.
+#[test]
+fn host_copy_with_the_opened_name_is_refused() {
+    let (mut a, got) = host_app(false);
+    host_open(&mut a, "report.docx");
+    for path in ["report.docx", "./report.docx", "/tmp/report.docx"] {
+        let e = a.execute("file.saveAs", json!({"path": path, "copy": true})).unwrap_err();
+        assert!(e.contains("same name"), "{path}: {e}");
+    }
+    assert!(got.borrow().is_empty(), "nothing reached the host");
+    assert!(a.session.dirty);
+    a.execute("file.saveAs", json!({"path": "other.docx", "copy": true})).unwrap();
+    a.settle_saves();
+    assert_eq!(got.borrow().first().map(|(n, s, _)| (n.as_str(), *s)), Some(("other.docx", false)));
+    assert_eq!(a.session.path.as_deref(), Some(std::path::Path::new("report.docx")));
+    assert!(a.session.dirty);
 }
 
 /// The page not getting the file is a failed save: the document keeps its changes.
@@ -3340,6 +3442,28 @@ fn check_spelling_off_in_a_second_window_stays_off_in_every_window() {
     let mut b = app();
     b.apply_prefs(serde_json::from_slice(&saved).unwrap());
     assert!(!b.session.view.proofing && !b.session.prefs.check_spelling, "saved off, whichever window was drawn");
+}
+
+/// #7841: in dark mode the app draws its interface text with its own lighter curve, not egui's dark default, and
+/// light mode keeps egui's light one.
+#[test]
+#[cfg(all(unix, not(target_os = "macos")))]
+fn dark_interface_text_uses_the_app_s_lighter_curve() {
+    let ctx = crate::test_harness::context();
+    let mut a = app();
+    let curve = |a: &mut WordApp, theme: theme::Appearance| {
+        a.ui.theme = theme;
+        for _ in 0..2 {
+            crate::test_harness::pass(&ctx, a, egui::RawInput::default());
+        }
+        ctx.global_style().visuals.text_options.color_transfer_function
+    };
+    let dark = curve(&mut a, theme::Appearance::Dark);
+    let light = curve(&mut a, theme::Appearance::Light);
+    let lighter = egui::epaint::FontColorTransferFunction::Gamma(0.8);
+    assert_eq!(dark, lighter, "dark mode draws with the app's curve");
+    assert_eq!(light, egui::Visuals::light().text_options.color_transfer_function, "light mode keeps egui's");
+    assert_eq!(curve(&mut a, theme::Appearance::Dark), lighter, "back to dark gets the app's curve again");
 }
 
 /// #1861: the registered Interface Theme command drives the same setting as Options:
