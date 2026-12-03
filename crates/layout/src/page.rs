@@ -96,8 +96,9 @@ pub(crate) struct PageBuilder<'a> {
     pub(crate) early: &'a EarlyFloats,
     /// ... and how many of the current page's `excl` they are (its first ones).
     pub(crate) seeded: usize,
-    /// The wrap areas of the page-anchored body text frames on the current page. Text at the top
-    /// of a column that one of them reaches into gains room by moving on.
+    /// The wrap areas of the body text frames on the current page, whatever their anchors (see
+    /// [`crate::flow::place_framed`]). Text at the top of a column that one of them reaches into
+    /// gains room by moving on.
     pub(crate) framed: Vec<Rect>,
     /// No layout pass follows for floats found above their anchors: each is kept clear of the
     /// text laid out before it ([`settle_early`]).
@@ -519,13 +520,13 @@ impl PageBuilder<'_> {
     pub(crate) fn fresh(&self, reach: (f32, f32)) -> bool {
         self.at_page_top() && !self.framed_here(reach)
     }
-    /// At the top of the page's text with nothing placed above it. A page-anchored frame is not
-    /// content above it: a paragraph with a page break before needs no new page for one.
+    /// At the top of the page's text with nothing placed above it. A text frame is not content
+    /// above it: a paragraph with a page break before needs no new page for one.
     pub(crate) fn at_page_top(&self) -> bool {
         self.at_top() && self.top <= self.page_top + 0.01
     }
-    /// A page-anchored body text frame's wrap area reaches into the current column's text,
-    /// widened by `reach` on the left and right.
+    /// A body text frame's wrap area reaches into the current column's text, widened by `reach`
+    /// on the left and right.
     fn framed_here(&self, (left, right): (f32, f32)) -> bool {
         let (x0, x1) = (self.col_x() - left, self.col_x() + self.col_w() + right);
         self.framed.iter().any(|r| r.x < x1 && r.right() > x0 && r.y < self.bottom && r.bottom() > self.y)

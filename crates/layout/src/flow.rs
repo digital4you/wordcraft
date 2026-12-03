@@ -199,8 +199,9 @@ pub(crate) fn place_framed(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, b
     let mirror = ctx.mirror;
     let mut r = float_rect(Some(page_frame(pb, mirror)), col, pb.y, fw, full, &float);
     // Placed from its paragraph, a frame that would cross the page bottom goes to the next page
-    // with the text after it.
-    if float.v_rel == wordcraft_doc::para::Anchor::Paragraph && r.bottom() > pb.bottom + 0.01 && !pb.fresh((0.0, 0.0)) && full <= pb.next_room(body_top) {
+    // with the text after it, unless no text is above it there: the frames placed before it take
+    // no room from it, so moving on would leave them alone on the page.
+    if float.v_rel == wordcraft_doc::para::Anchor::Paragraph && r.bottom() > pb.bottom + 0.01 && !pb.at_page_top() && full <= pb.next_room(body_top) {
         pb.advance(block, body_top);
         r = float_rect(Some(page_frame(pb, mirror)), (pb.col_x(), pb.col_w()), pb.y, fw, full, &float);
     }
@@ -1090,9 +1091,10 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
     let mut f = Flow::new(ctx, pb, p, (block, body_top));
     let spot = |pb: &PageBuilder| (pb.pages.len(), pb.col);
     let placed_at = spot(pb);
-    // A continuous section's top mid-page is not a page top, so the break still applies. A
-    // page-anchored frame is not content above the paragraph, so it does not make the break
-    // apply either: the frame's wrap area moves the text below or beside it (#8577).
+    // A continuous section's top mid-page is not a page top, so the break still applies. A text
+    // frame, whatever its anchors ([`place_framed`]), is not content above the paragraph, so it
+    // does not make the break apply either: the frame's wrap area moves the text below or beside
+    // it (#8577).
     let broke_before = f.pl.rp.page_break_before && !pb.at_page_top() && !pb.web;
     if broke_before {
         pb.new_page(block, body_top);
