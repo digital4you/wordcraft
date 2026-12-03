@@ -1,7 +1,7 @@
 use super::bidi::{Dir, bidi_levels, visual_order};
 use super::builder::{Builder, left_out, overstrike};
 use super::chars::caps_char;
-use super::grid::{auto_space, snap_chars};
+use super::grid::{auto_space, east_asian, snap_chars};
 use super::justify::hyphenation_points;
 use super::lines::break_lines;
 use super::model::{ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, ParaEnv, RubyLayout, undrawable_bullet};
@@ -664,17 +664,41 @@ fn shown_text(cx: &Cx) -> Option<String> {
 }
 
 /// Each run's end byte and the installed East Asian font (`w:eastAsia`) it names, `None` when it
-/// names none or one that isn't installed. Empty when `wanted` is false or the text is ASCII, which
-/// has no East Asian characters to look the fonts up for.
+/// names none or one that isn't installed, or when the run has no East Asian characters to look
+/// the font up for. Empty when `wanted` is false or the text is ASCII.
+///
+/// Only an installed font of a run with East Asian text is resolved, a font shaping that run has
+/// already loaded. Resolving a missing font would load its substitute for the rest of the process,
+/// and East Asian text that falls back takes the first loaded face covering it, in this document
+/// and every later one: a Latin run whose East Asian font is MS Mincho loaded IPAMincho, and
+/// Chinese text in a missing font then came out in IPAMincho, one em tall, not in Noto Sans CJK.
 fn installed_east_asian_fonts(cx: &Cx, wanted: bool) -> Vec<(usize, Option<wordcraft_fonts::FaceRef>)> {
     if !wanted || cx.p.text.is_ascii() {
         return Vec::new();
     }
+    // As `word::resolve` finds a font installed (a fallback list when one of its entries is), but
+    // without loading anything.
+    let db = wordcraft_fonts::FontDb::global();
+    let installed = |font: &str| {
+        font.split(';')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .any(|f| db.has_family(f) || db.has_family(wordcraft_fonts::word::charset_base_family(f)))
+    };
     cx.p.run_ranges()
         .map(|(range, props)| {
+            if !cx.p.text.get(range.clone()).is_some_and(|t| t.chars().any(east_asian)) {
+                return (range.end, None);
+            }
             let rc = cx.res.char(props);
-            let face = rc.font_ea.as_deref().filter(|f| !f.trim().is_empty()).map(|f| wordcraft_fonts::word::resolve(f, rc.bold, rc.italic));
-            (range.end, face.filter(|r| !r.substituted).map(|r| r.face))
+            let face = rc
+                .font_ea
+                .as_deref()
+                .filter(|f| !f.trim().is_empty() && installed(f))
+                .map(|f| wordcraft_fonts::word::resolve(f, rc.bold, rc.italic))
+                .filter(|r| !r.substituted)
+                .map(|r| r.face);
+            (range.end, face)
         })
         .collect()
 }
