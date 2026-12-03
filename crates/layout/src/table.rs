@@ -380,6 +380,22 @@ fn table_borders(t: &Table, style: Option<&TableStyleProps>) -> Borders {
     tborders
 }
 
+/// The shading the layout draws behind a cell: its own, else the table style's for the parts it
+/// is in (`look`). The table's own shading (`w:tblPr/w:shd`) is not drawn.
+fn drawn_fill(cell: &wordcraft_doc::Cell, look: Option<&RegionLook>) -> Option<Rgb> {
+    cell.props.shading.or(look.and_then(|l| l.fill))
+}
+
+/// The shading the layout draws behind cell `ci` of row `ri` ([`drawn_fill`]), which the text in
+/// it sits on.
+pub(crate) fn cell_fill(doc: &wordcraft_doc::Document, t: &Table, ri: usize, ci: usize) -> Option<Rgb> {
+    let cell = t.rows.get(ri)?.cells.get(ci)?;
+    // The style's parts only matter for a cell without its own shading.
+    let style = t.props.style.as_deref().filter(|_| cell.props.shading.is_none()).and_then(|id| doc.styles.table_style(id));
+    let look = style.as_ref().map(|st| region_look(st, region_of(t, Some(st), ri, t.grid_col(ri, ci), cell.span(), grid_cols(t).max(1))));
+    drawn_fill(cell, look.as_ref())
+}
+
 /// The borders the layout draws for cell `ci` of row `ri`, before a right-to-left table mirrors
 /// them: the cell's own, then its row's table property exceptions, then the table style's
 /// conditional parts it is in, then the table's outer or inside borders. Home › Borders toggles
@@ -713,7 +729,7 @@ fn layout_table_rows(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], av
                 looks.push((region, region_look(st, region)));
             }
             let look = looks.iter().find(|(r, _)| *r == region).map(|(_, l)| l);
-            let fill = cell.props.shading.or(look.and_then(|l| l.fill));
+            let fill = drawn_fill(cell, look);
             let text = cell_text.iter().find(|(r, _)| *r == region).map(|(_, c)| c);
             let mut cpath = path.to_vec();
             cpath.push(ri as u32);

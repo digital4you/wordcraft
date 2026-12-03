@@ -46,8 +46,8 @@ struct LineContext<'a, 'authors, 'author_doc> {
     alpha: f32,
     down: bool,
     auto: Option<Rgb>,
-    /// What the paragraph's text sits on: its own shading, else the shading of the innermost
-    /// table cell holding it. Automatic text on a dark one is white.
+    /// What the paragraph's text sits on: its own shading, else the shading drawn behind the
+    /// innermost table cell holding it. Automatic text on a dark one is white.
     behind: Option<Rgb>,
 }
 
@@ -60,7 +60,9 @@ impl LineContext<'_, '_, '_> {
     }
 }
 
-/// The paragraph's shading, else that of the innermost table cell (or table) around it with one.
+/// The paragraph's shading, else the shading the table layout draws behind the innermost table
+/// cell around it that has one: the cell's own or its table style's, never the table's own
+/// shading, which is not drawn.
 fn shading_behind(doc: &Document, story: StoryRef, path: &Path, pl: &ParaLayout) -> Option<Rgb> {
     if let Some(s) = pl.rp.shading {
         return Some(s);
@@ -68,7 +70,7 @@ fn shading_behind(doc: &Document, story: StoryRef, path: &Path, pl: &ParaLayout)
     let mut at = path.clone();
     while let Some((table, row, cell)) = at.cell() {
         let t = doc.table(story, &table)?;
-        if let Some(s) = t.rows.get(row).and_then(|r| r.cells.get(cell)).and_then(|c| c.props.shading).or(t.props.shading) {
+        if let Some(s) = crate::table::cell_fill(doc, t, row, cell) {
             return Some(s);
         }
         at = table;
