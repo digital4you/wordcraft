@@ -180,14 +180,14 @@ pub(crate) fn place_framed(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, b
     let mut laid = Vec::with_capacity(group.len());
     for &(_, gp) in &group {
         let label = ctx.next_label(gp);
-        let pl = ctx.para_labelled(gp, col.1, None, &[], label.clone());
+        let pl = ctx.para_labelled(gp, col.1, None, &[], 0.0, label.clone());
         laid.push((label, pl));
     }
     let widest = laid.iter().map(|(_, pl)| natural_width(pl)).fold(1.0f32, f32::max).min(col.1);
     let fw = fr.w.unwrap_or(widest).clamp(1.0, 1584.0);
     let mut paras = Vec::with_capacity(group.len());
     for (&(_, gp), (label, pl)) in group.iter().zip(laid) {
-        paras.push(if (fw - col.1).abs() > 0.01 { ctx.para_labelled(gp, fw, None, &[], label) } else { pl });
+        paras.push(if (fw - col.1).abs() > 0.01 { ctx.para_labelled(gp, fw, None, &[], 0.0, label) } else { pl });
     }
     let content: f32 = paras.iter().map(|pf| pf.height).sum();
     let full = match fr.h {
